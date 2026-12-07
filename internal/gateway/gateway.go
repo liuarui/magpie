@@ -8691,6 +8691,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			// (idless_reasoning.go)
 			body = withoutIDlessReasoning(body)
 		}
+		if !s.fits(p.ID, loneImageOutputRefused(model), proto) {
+			// a tool result that is one image and no text beside it, to
+			// an upstream that turned such a result away before
+			// (lone_image_output.go, #9361)
+			body = withLoneImageOutputNote(body)
+		}
 		// a call's id with the marks magpie put on it for another API's
 		// turn taken off (call_id_marks.go)
 		body = ownCallIDsOut(p, proto, body)
@@ -9304,6 +9310,20 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			// once more without it, and not sent one again
 			if nb := withoutIDlessReasoning(body); !bytes.Equal(nb, body) {
 				refused = append(refused, idlessReasoningRefused(model))
+				body = nb
+				if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(body), r.Header); err != nil {
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
+				}
+				continue
+			}
+		}
+		if len(fs) == 0 && len(ms) == 0 && proto == provider.Responses && refusedLoneImageOutput(res.StatusCode, b) {
+			// and a tool result that is one image and nothing to read
+			// with it, which OpenCode Go turns away (#9361): asked once
+			// more with a line of text before the image, and so from
+			// then on
+			if nb := withLoneImageOutputNote(body); !bytes.Equal(nb, body) {
+				refused = append(refused, loneImageOutputRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(body), r.Header); err != nil {
 					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
@@ -10752,6 +10772,12 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// one away before (idless_reasoning.go)
 			body = withoutIDlessReasoning(body)
 		}
+		if to == provider.Responses && !s.fits(p.ID, loneImageOutputRefused(model), to) {
+			// a tool result that is one image and no text beside it, to
+			// an upstream that turned such a result away before
+			// (lone_image_output.go, #9361)
+			body = withLoneImageOutputNote(body)
+		}
 		if !s.fits(p.ID, historyToolsRefused, to) {
 			// a stub for each tool the history called and tools lacks,
 			// to an upstream that turned such a call away before
@@ -10831,6 +10857,15 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// one, and so from then on
 			log.Printf("gateway: %s turned away reasoning without an id for %s (%d); sent none from now on", p.ID, model, res.StatusCode)
 			s.markUnfit(p.ID, idlessReasoningRefused(model), to)
+			continue
+		}
+		if to == provider.Responses && refusedLoneImageOutput(res.StatusCode, b) &&
+			s.fits(p.ID, loneImageOutputRefused(model), to) && !bytes.Equal(withLoneImageOutputNote(body), body) {
+			// a tool result that is one image and nothing to read with
+			// it, turned away (OpenCode Go, #9361): asked again with a
+			// line of text before the image, and so from then on
+			log.Printf("gateway: %s turned away a tool result of one image alone for %s (%d); sent with a line of text from now on", p.ID, model, res.StatusCode)
+			s.markUnfit(p.ID, loneImageOutputRefused(model), to)
 			continue
 		}
 		if req.LoadedInPlace && refusesField(res.StatusCode, b, additionalToolsItem) && bodyHas(body, `"`+additionalToolsItem+`"`) {
