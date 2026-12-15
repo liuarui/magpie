@@ -156,8 +156,9 @@ func TestRulePackStopsWhenItsPluginIsOff(t *testing.T) {
 		t.Fatal("the launcher didn't start for the test to stop")
 	}
 	setPluginModels(t, dir, true)
-	if got := RulePacks(); len(got) != 0 {
-		t.Fatalf("%d packs while the plugin is off", len(got))
+	got := RulePacks()
+	if len(got) != 1 || !got[0].Off || got[0].Covers(nil) {
+		t.Fatalf("packs while the plugin is off: %+v", got)
 	}
 	if running() {
 		t.Fatal("the launcher still runs after its plugin was turned off")

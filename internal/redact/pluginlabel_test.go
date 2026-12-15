@@ -83,3 +83,28 @@ func TestPluginLabelDoesNotTakeABuiltinKind(t *testing.T) {
 		t.Fatal("a plugin's off label turned off the built-in kind")
 	}
 }
+
+// A known value of a kind whose plugin is off is not a secret's: turning
+// the plugin off stops re-masking it, as turning a built-in kind off does.
+func TestPluginOffKindIsNotASecret(t *testing.T) {
+	o := Options{
+		Secrets:     true,
+		Personal:    true,
+		PluginKinds: []PluginKind{{Kind: "USCC", Cat: "plugin:test:uscc", Off: true}},
+	}
+	if o.coversKind("USCC") {
+		t.Fatal("a known value of a plugin that is off is still masked")
+	}
+	// nor while personal data is off, with the plugin on
+	o.Personal = false
+	o.PluginKinds = []PluginKind{{Kind: "USCC", Cat: "plugin:test:uscc"}}
+	if o.coversKind("USCC") {
+		t.Fatal("a known value of a plugin is masked while personal data is off")
+	}
+	// a plugin that shares a secret's label can't turn secrets off
+	o.Personal = true
+	o.PluginKinds = []PluginKind{{Kind: "SECRET", Cat: "plugin:test:secret", Off: true}}
+	if !o.coversKind("SECRET") {
+		t.Fatal("a plugin's off label turned off the built-in secrets")
+	}
+}

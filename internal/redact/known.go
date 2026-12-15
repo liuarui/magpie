@@ -126,6 +126,25 @@ var kindCats = func() map[string][]string {
 	return m
 }()
 
+// secretKinds are the built-in rules' kinds that are secrets (no
+// category): a plugin that shares one of their labels can't turn them off.
+var secretKinds = func() map[string]bool {
+	m := map[string]bool{}
+	for _, r := range rules {
+		if r.cat != "" {
+			continue
+		}
+		kinds := r.groups
+		if len(kinds) == 0 {
+			kinds = []string{r.kind}
+		}
+		for _, k := range kinds {
+			m[k] = true
+		}
+	}
+	return m
+}()
+
 // coversKind says o masks a known value of kind: a personal one when one
 // of the categories it is found under is on, any other when o masks
 // secrets. A kind the built-in rules know stays on while its own category
@@ -137,13 +156,16 @@ func (o Options) coversKind(kind string) bool {
 			return true
 		}
 	}
+	if secretKinds[kind] {
+		return o.Secrets
+	}
 	plugin := false
 	for _, pk := range o.PluginKinds {
 		if pk.Kind != kind {
 			continue
 		}
 		plugin = true
-		if o.covers(pk.Cat) {
+		if !pk.Off && o.covers(pk.Cat) {
 			return true
 		}
 	}

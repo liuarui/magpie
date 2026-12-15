@@ -92,24 +92,26 @@ func optionsCtx(ctx context.Context) redact.Options {
 			fetch(m, st.RedactModel)
 		}
 	}
-	if st.RedactPersonal {
-		for _, p := range pii.RulePacks() {
-			if !p.Covers(st.RedactKinds) {
-				continue
+	// every pack names its kinds, even while personal data or the pack is
+	// off: a known value of one isn't taken for a secret's and masked
+	for _, p := range pii.RulePacks() {
+		kinds := make(map[string]redact.PluginKind, len(p.Categories))
+		for _, c := range p.Categories {
+			pk := redact.PluginKind{Kind: c.Label, Cat: c.ID, Off: p.Off}
+			kinds[c.Label] = pk
+			o.PluginKinds = append(o.PluginKinds, pk)
+			if !p.Off && o.CatOn == nil {
+				o.CatOn = map[string]bool{}
 			}
-			kinds := make(map[string]redact.PluginKind, len(p.Categories))
-			for _, c := range p.Categories {
-				pk := redact.PluginKind{Kind: c.Label, Cat: c.ID}
-				kinds[c.Label] = pk
-				o.PluginKinds = append(o.PluginKinds, pk)
-				if o.CatOn == nil {
-					o.CatOn = map[string]bool{}
-				}
+			if !p.Off {
 				o.CatOn[c.ID] = c.On
 			}
-			o.ExtraModels = append(o.ExtraModels, redact.PluginModel{Model: model(ctx, p.Model(), p.Model().MinScore(), true), Kinds: kinds})
-			gens = append(gens, p.Generation())
 		}
+		if !st.RedactPersonal || !p.Covers(st.RedactKinds) {
+			continue
+		}
+		o.ExtraModels = append(o.ExtraModels, redact.PluginModel{Model: model(ctx, p.Model(), p.Model().MinScore(), true), Kinds: kinds})
+		gens = append(gens, p.Generation())
 	}
 	o.ModelGeneration = strings.Join(gens, "+")
 	return o

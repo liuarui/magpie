@@ -44,6 +44,9 @@ import (
 // becomes and the category switch that covers it.
 type PluginKind struct {
 	Kind, Cat string
+	// Off is a kind whose plugin is off: its switch can't turn it on,
+	// and a known value of it is not taken for a secret's.
+	Off bool
 }
 
 // PluginModel is one rule pack's launcher and the labels it may write.

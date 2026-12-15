@@ -36,7 +36,10 @@ type RulePack struct {
 	ID         string
 	Name       plugin.Localized
 	Categories []RuleCategory
-	model      *externalModel
+	// Off is a pack whose plugin is turned off: its groups are hidden and
+	// none of its categories is on.
+	Off   bool
+	model *externalModel
 }
 
 // Model is the pack's launcher as the masking pipeline asks it.
@@ -47,6 +50,9 @@ func (p *RulePack) Generation() string { return p.model.Generation() }
 
 // Covers says any of the pack's categories is on.
 func (p *RulePack) Covers(kinds map[string]bool) bool {
+	if p.Off {
+		return false
+	}
 	for _, c := range p.Categories {
 		if on, ok := kinds[c.ID]; ok && on || !ok && c.On {
 			return true
@@ -67,8 +73,10 @@ func init() {
 	plugin.OnChange(func() { RulePacks() })
 }
 
-// RulePacks are the rule packs of the plugins that are on, read again
-// when the plugin store changes.
+// RulePacks are the rule packs the installed plugins declare, read again
+// when the plugin store changes. One whose plugin is off stays listed
+// (Off) so its kinds are still known, but it starts nothing and covers
+// none of its categories.
 func RulePacks() []*RulePack {
 	rulePacks.Lock()
 	stamp := plugin.ListStamp()
@@ -83,11 +91,9 @@ func RulePacks() []*RulePack {
 	}
 	var list []*RulePack
 	for _, entry := range plugin.Load().Plugins {
-		if entry.Off {
-			continue
-		}
 		if p := rulesFromPlugin(entry); p != nil {
-			if old := previous[p.ID]; old != nil && old.Generation() == p.Generation() {
+			p.Off = entry.Off
+			if old := previous[p.ID]; old != nil && !p.Off && old.Generation() == p.Generation() {
 				p.model = old.model
 			}
 			list = append(list, p)

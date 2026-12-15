@@ -26,6 +26,9 @@ func privacyGroupsState(lang string) []privacyGroupJSON {
 	}
 	out := make([]privacyGroupJSON, 0, len(packs))
 	for _, p := range packs {
+		if p.Off {
+			continue
+		}
 		g := privacyGroupJSON{ID: p.ID, Name: p.Name.Pick(lang), Categories: make([]privacyCategoryJSON, 0, len(p.Categories))}
 		for _, c := range p.Categories {
 			g.Categories = append(g.Categories, privacyCategoryJSON{ID: c.ID, Name: c.Name.Pick(lang), Summary: c.Summary.Pick(lang), On: c.On})
