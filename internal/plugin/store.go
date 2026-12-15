@@ -820,6 +820,9 @@ func notPlugin(target string) error {
 	if p, _ := PrivacyModels(target); p != nil {
 		return nil
 	}
+	if r, _ := PrivacyRules(target); r != nil {
+		return nil
+	}
 	var pkg struct {
 		Name    string          `json:"name"`
 		Main    string          `json:"main"`

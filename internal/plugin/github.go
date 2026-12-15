@@ -520,6 +520,7 @@ func readTagged(pc context.Context, t Tagged, branch string) (Tagged, bool, bool
 				File string `json:"file"`
 			} `json:"page"`
 			PrivacyModels *PrivacyLauncher `json:"privacyModels"`
+			PrivacyRules  *PrivacyRulePack `json:"privacyRules"`
 		} `json:"magpie"`
 	}
 	if json.Unmarshal(pb, &pj) != nil || !pkgName.MatchString(pj.Name) {
@@ -542,6 +543,8 @@ func readTagged(pc context.Context, t Tagged, branch string) (Tagged, bool, bool
 	t.Name, t.Summary = ownName(pj.Magpie.Name), ownSummary(pj.Magpie.Summary)
 	// runs is whether Bun loads a module of its own (main, exports)
 	runs := pj.Main != "" || len(pj.Exports) > 0
+	privacy := pj.Magpie.PrivacyModels != nil && strings.TrimSpace(pj.Magpie.PrivacyModels.Command) != "" ||
+		pj.Magpie.PrivacyRules != nil && strings.TrimSpace(pj.Magpie.PrivacyRules.Command) != ""
 	switch {
 	case !runs && strings.TrimSpace(pj.Magpie.Middleware) != "":
 		t.Kind = "middleware"
@@ -564,7 +567,7 @@ func readTagged(pc context.Context, t Tagged, branch string) (Tagged, bool, bool
 		t.Kind = "hooks"
 	// a local masking model alone (magpie.privacyModels) runs its
 	// own launcher in magpie with no JS host entry (#10170)
-	case !runs && pj.Magpie.PrivacyModels != nil && strings.TrimSpace(pj.Magpie.PrivacyModels.Command) != "":
+	case !runs && privacy:
 		t.Kind = "privacy"
 	}
 	// published to npm from this repository: npm's copy is the one
