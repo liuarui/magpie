@@ -61,6 +61,12 @@ var rulePacks struct {
 	list  []*RulePack
 }
 
+func init() {
+	// a pack turned off, updated or removed stops now, not at the next
+	// request, as a local model's does (pluginmodels.go)
+	plugin.OnChange(func() { RulePacks() })
+}
+
 // RulePacks are the rule packs of the plugins that are on, read again
 // when the plugin store changes.
 func RulePacks() []*RulePack {
@@ -87,6 +93,7 @@ func RulePacks() []*RulePack {
 			list = append(list, p)
 		}
 	}
+	var stopped []*externalModel
 	for id, old := range previous {
 		kept := false
 		for _, p := range list {
@@ -97,10 +104,14 @@ func RulePacks() []*RulePack {
 		}
 		if !kept {
 			old.model.retired.Store(true)
+			stopped = append(stopped, old.model)
 		}
 	}
 	rulePacks.stamp, rulePacks.list = stamp, list
 	rulePacks.Unlock()
+	for _, old := range stopped {
+		old.Stop()
+	}
 	return list
 }
 

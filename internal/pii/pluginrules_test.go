@@ -111,3 +111,55 @@ func TestRulePackLauncherFailureIsAnError(t *testing.T) {
 		t.Fatal("a launcher that exits without a word is not an error")
 	}
 }
+
+// Turning a rule pack's plugin off stops its launcher now, not at the
+// next request, as a local model's plugin off does.
+func TestRulePackStopsWhenItsPluginIsOff(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	pkg := map[string]any{
+		"name": "rules-stop", "version": "1.0.0",
+		"magpie": map[string]any{"privacyRules": map[string]any{
+			"command": self, "name": "Rules",
+			"categories": []any{map[string]any{"id": "uscc", "name": "USCC", "label": "USCC"}},
+		}},
+	}
+	b, _ := json.Marshal(pkg)
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "log")
+	t.Setenv(fakeVar, "rules")
+	t.Setenv(fakeLog, logPath)
+	t.Setenv(fakeLabel, "USCC")
+	setPluginModels(t, dir, false)
+	t.Cleanup(func() {
+		os.Remove(plugin.ListPath())
+		for _, p := range RulePacks() {
+			p.model.Stop()
+		}
+	})
+
+	p := RulePacks()[0]
+	if _, err := p.Model().Find(context.Background(), []string{"hi Alice"}); err != nil {
+		t.Fatal(err)
+	}
+	running := func() bool {
+		p.model.runner.mu.Lock()
+		defer p.model.runner.mu.Unlock()
+		return p.model.runner.h != nil
+	}
+	if !running() {
+		t.Fatal("the launcher didn't start for the test to stop")
+	}
+	setPluginModels(t, dir, true)
+	if got := RulePacks(); len(got) != 0 {
+		t.Fatalf("%d packs while the plugin is off", len(got))
+	}
+	if running() {
+		t.Fatal("the launcher still runs after its plugin was turned off")
+	}
+}

@@ -63,13 +63,8 @@ func modelSpans(s string, o Options) []span {
 		if f.Start < 0 || f.End > len(s) || f.Start >= f.End {
 			continue
 		}
-		kind, cat := modelKinds[f.Label], ""
-		plugin := false
-		if pk, ok := o.PluginKinds[f.Label]; ok {
-			kind, cat, plugin = pk.Kind, pk.Cat, true
-		} else {
-			cat = modelCat(kind)
-		}
+		kind := modelKinds[f.Label]
+		cat := modelCat(kind)
 		if f.Label == "private_url" && o.Secrets {
 			// a link it found goes as written, but for a key in it
 			// (linkKeys): AstrLink Guard calls every link private_url,
@@ -99,12 +94,6 @@ func modelSpans(s string, o Options) []span {
 		for b > a && edge(s[b-1]) {
 			b--
 		}
-		if plugin {
-			if a < b && utf8.ValidString(s[a:b]) {
-				out = append(out, span{a, b, kind, ByModel, f.Score, false})
-			}
-			continue
-		}
 		if kind == "PERSON" {
 			a, b = zhTrim(s, a, b)
 		}
@@ -123,6 +112,44 @@ func modelSpans(s string, o Options) []span {
 			}
 		}
 		out = append(out, zhNameSpans(s, person, o.NamesByModel)...)
+	}
+	return out
+}
+
+// pluginSpans are what the started rule packs found in s, each under its
+// own labels: a pack that writes the local model's label (private_person)
+// or another pack's finds nothing, so its spans can't be taken for that
+// switch's. Only a personal category is a plugin's, so only while personal
+// data is masked.
+func pluginSpans(s string, o Options) []span {
+	if !o.Personal || len(o.extra) == 0 {
+		return nil
+	}
+	var out []span
+	for i, pm := range o.ExtraModels {
+		if i >= len(o.extra) {
+			break
+		}
+		for _, f := range o.extra[i][s] {
+			pk, ok := pm.Kinds[f.Label]
+			if !ok || f.Start < 0 || f.End > len(s) || f.Start >= f.End || !o.covers(pk.Cat) {
+				continue
+			}
+			a, b := f.Start, f.End
+			edge := delimiter
+			if pk.Kind == "SECRET" {
+				edge = isSpace
+			}
+			for a < b && edge(s[a]) {
+				a++
+			}
+			for b > a && edge(s[b-1]) {
+				b--
+			}
+			if a < b && utf8.ValidString(s[a:b]) {
+				out = append(out, span{a, b, pk.Kind, ByModel, f.Score, false})
+			}
+		}
 	}
 	return out
 }
@@ -287,18 +314,24 @@ func withModel(o Options, texts []string) Options {
 		return o
 	}
 	o.found = make(map[string][]Found, len(ask))
-	models := make([]Model, 0, 1+len(o.ExtraModels))
+	o.extra = make([]map[string][]Found, len(o.ExtraModels))
 	if o.Model != nil {
-		models = append(models, o.Model)
-	}
-	models = append(models, o.ExtraModels...)
-	for _, m := range models {
-		got := m(ask)
+		got := o.Model(ask)
 		for i, t := range ask {
 			if i < len(got) && len(got[i]) > 0 {
 				o.found[t] = append(o.found[t], got[i]...)
 			}
 		}
+	}
+	for i, pm := range o.ExtraModels {
+		got := pm.Model(ask)
+		found := make(map[string][]Found, len(ask))
+		for j, t := range ask {
+			if j < len(got) && len(got[j]) > 0 {
+				found[t] = append(found[t], got[j]...)
+			}
+		}
+		o.extra[i] = found
 	}
 	return o
 }

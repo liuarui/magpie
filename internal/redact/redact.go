@@ -46,6 +46,15 @@ type PluginKind struct {
 	Kind, Cat string
 }
 
+// PluginModel is one rule pack's launcher and the labels it may write.
+// Each pack's spans are read under its own labels alone, so a label it
+// shares with the local model or another pack can't take another
+// switch's value.
+type PluginModel struct {
+	Model Model
+	Kinds map[string]PluginKind
+}
+
 // Options says what to mask.
 type Options struct {
 	Secrets  bool     // API keys, private keys, tokens, passwords
@@ -64,17 +73,19 @@ type Options struct {
 	// id, where the user chose; one not in it is as its Category.On says.
 	// None of them is masked while Personal is off.
 	Kinds map[string]bool
-	// PluginKinds maps a rule plugin's label to its placeholder kind and
-	// the category its switch is saved under.
-	PluginKinds map[string]PluginKind
+	// PluginKinds are every started rule pack's labels: the placeholder
+	// kind each becomes and the category its switch is saved under. A
+	// label two packs share is here once for each, so one pack's switch
+	// off doesn't take the other's value.
+	PluginKinds []PluginKind
 	// CatOn are the defaults of plugin categories the user hasn't chosen.
 	CatOn map[string]bool
 	// Model, where set, finds more in the texts to mask (model.go)
 	Model Model
-	// ExtraModels are rule plugins' launchers, asked beside Model: their
-	// spans are the plugin categories' (PluginKinds), not the local
-	// model's.
-	ExtraModels []Model
+	// ExtraModels are rule plugins' launchers, asked beside Model: each
+	// span is read under its own pack's labels (PluginModel.Kinds), not
+	// the local model's or another pack's.
+	ExtraModels []PluginModel
 	// ModelGeneration is which build of Model this is: a plugin's model
 	// whose files or launcher changed (pii.Model's Generation) finds
 	// afresh what the old one found in a text sent before (sentSpans)
@@ -111,6 +122,9 @@ type Options struct {
 
 	// found are the spans Model found, by text, for one request's texts
 	found map[string][]Found
+	// extra are each ExtraModels' spans, by text, apart from found so
+	// that a pack's span is only read under that pack's labels
+	extra []map[string][]Found
 	// args is masking a tool call's arguments (MaskJSON): the model's
 	// one-word name there is never taken for an app's (thingNamed)
 	args bool
@@ -1348,13 +1362,14 @@ func mask(raw string, o Options, put func(kind, v string) string, escaped bool) 
 	// kind it has always had
 	if o.sent {
 		// the model was asked about raw
-		now := modelSpans(raw, o)
+		now := append(modelSpans(raw, o), pluginSpans(raw, o)...)
 		kept := sentSpans(sentModel, raw, o, func() []span { return now })
 		learnLate(raw, now, kept, o, escaped)
 		found = append(found, kept...)
 		found = append(found, sentSpans(sentKnown, s, o, func() []span { return knownSpans(s, o) })...)
 	} else {
 		found = append(found, modelSpans(raw, o)...) // the model was asked about raw
+		found = append(found, pluginSpans(raw, o)...)
 		found = append(found, knownSpans(s, o)...)
 	}
 	if escaped {

@@ -128,23 +128,26 @@ var kindCats = func() map[string][]string {
 
 // coversKind says o masks a known value of kind: a personal one when one
 // of the categories it is found under is on, any other when o masks
-// secrets.
+// secrets. A kind the built-in rules know stays on while its own category
+// is on, whatever a plugin does with the same label.
 func (o Options) coversKind(kind string) bool {
-	for _, pk := range o.PluginKinds {
-		if pk.Kind == kind {
-			return o.covers(pk.Cat)
-		}
-	}
 	cats, ok := kindCats[kind]
-	if !ok {
-		return o.Secrets
-	}
 	for _, c := range cats {
 		if o.covers(c) {
 			return true
 		}
 	}
-	return false
+	plugin := false
+	for _, pk := range o.PluginKinds {
+		if pk.Kind != kind {
+			continue
+		}
+		plugin = true
+		if o.covers(pk.Cat) {
+			return true
+		}
+	}
+	return !ok && !plugin && o.Secrets
 }
 
 // A value the model alone found is known at the score it had: it is

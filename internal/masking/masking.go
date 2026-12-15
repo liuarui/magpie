@@ -97,15 +97,17 @@ func optionsCtx(ctx context.Context) redact.Options {
 			if !p.Covers(st.RedactKinds) {
 				continue
 			}
-			if o.PluginKinds == nil {
-				o.PluginKinds = map[string]redact.PluginKind{}
-				o.CatOn = map[string]bool{}
-			}
+			kinds := make(map[string]redact.PluginKind, len(p.Categories))
 			for _, c := range p.Categories {
-				o.PluginKinds[c.Label] = redact.PluginKind{Kind: c.Label, Cat: c.ID}
+				pk := redact.PluginKind{Kind: c.Label, Cat: c.ID}
+				kinds[c.Label] = pk
+				o.PluginKinds = append(o.PluginKinds, pk)
+				if o.CatOn == nil {
+					o.CatOn = map[string]bool{}
+				}
 				o.CatOn[c.ID] = c.On
 			}
-			o.ExtraModels = append(o.ExtraModels, model(ctx, p.Model(), p.Model().MinScore(), true))
+			o.ExtraModels = append(o.ExtraModels, redact.PluginModel{Model: model(ctx, p.Model(), p.Model().MinScore(), true), Kinds: kinds})
 			gens = append(gens, p.Generation())
 		}
 	}

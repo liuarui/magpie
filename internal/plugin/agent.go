@@ -79,7 +79,8 @@ func PackageAbout(target string) (website, description string, descriptions map[
 
 // InMagpieOnly is whether everything a plugin at target has runs in
 // magpie's own process, its gateway middleware, its agent and what it adds
-// to the window, or a privacy model launcher, so the host has nothing of it to load.
+// to the window, or a privacy model or rule launcher, so the host has
+// nothing of it to load.
 func InMagpieOnly(target string) bool {
 	if Gateway(target) != "" {
 		return false
@@ -88,8 +89,9 @@ func InMagpieOnly(target string) bool {
 	ag, agOnly := Agent(target)
 	pg, pgOnly := Window(target)
 	privacy, privacyOnly := PrivacyModels(target)
-	if mw == "" && ag == "" && pg == nil && privacy == nil {
+	rules, rulesOnly := PrivacyRules(target)
+	if mw == "" && ag == "" && pg == nil && privacy == nil && rules == nil {
 		return false
 	}
-	return (mw == "" || mwOnly) && (ag == "" || agOnly) && (pg == nil || pgOnly) && (privacy == nil || privacyOnly)
+	return (mw == "" || mwOnly) && (ag == "" || agOnly) && (pg == nil || pgOnly) && (privacy == nil || privacyOnly) && (rules == nil || rulesOnly)
 }
