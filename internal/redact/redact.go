@@ -40,6 +40,12 @@ import (
 	"github.com/yetone/magpie/internal/lazyre"
 )
 
+// PluginKind is one label a rule plugin writes: the placeholder kind it
+// becomes and the category switch that covers it.
+type PluginKind struct {
+	Kind, Cat string
+}
+
 // Options says what to mask.
 type Options struct {
 	Secrets  bool     // API keys, private keys, tokens, passwords
@@ -58,8 +64,17 @@ type Options struct {
 	// id, where the user chose; one not in it is as its Category.On says.
 	// None of them is masked while Personal is off.
 	Kinds map[string]bool
+	// PluginKinds maps a rule plugin's label to its placeholder kind and
+	// the category its switch is saved under.
+	PluginKinds map[string]PluginKind
+	// CatOn are the defaults of plugin categories the user hasn't chosen.
+	CatOn map[string]bool
 	// Model, where set, finds more in the texts to mask (model.go)
 	Model Model
+	// ExtraModels are rule plugins' launchers, asked beside Model: their
+	// spans are the plugin categories' (PluginKinds), not the local
+	// model's.
+	ExtraModels []Model
 	// ModelGeneration is which build of Model this is: a plugin's model
 	// whose files or launcher changed (pii.Model's Generation) finds
 	// afresh what the old one found in a text sent before (sentSpans)
@@ -122,6 +137,9 @@ func (o Options) covers(cat string) bool {
 		return false
 	}
 	if on, ok := o.Kinds[cat]; ok {
+		return on
+	}
+	if on, ok := o.CatOn[cat]; ok {
 		return on
 	}
 	return categoryOn[cat]

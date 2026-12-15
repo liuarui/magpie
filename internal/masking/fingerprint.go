@@ -30,17 +30,18 @@ func Fingerprint(st settings.Settings) string {
 		Generation string  `json:"generation,omitempty"`
 	}
 	f := struct {
-		Secrets  bool              `json:"secrets"`
-		Personal bool              `json:"personal"`
-		Kinds    map[string]bool   `json:"kinds,omitempty"`
-		Words    []string          `json:"words,omitempty"`
-		AnyCase  bool              `json:"anyCase,omitempty"`
-		Whole    bool              `json:"whole,omitempty"`
-		Rules    any               `json:"rules,omitempty"`
-		Actions  map[string]string `json:"actions,omitempty"`
-		Allow    []string          `json:"allow,omitempty"`
-		Shape    bool              `json:"shape,omitempty"`
-		Model    *modelPart        `json:"model,omitempty"`
+		Secrets   bool              `json:"secrets"`
+		Personal  bool              `json:"personal"`
+		Kinds     map[string]bool   `json:"kinds,omitempty"`
+		Words     []string          `json:"words,omitempty"`
+		AnyCase   bool              `json:"anyCase,omitempty"`
+		Whole     bool              `json:"whole,omitempty"`
+		Rules     any               `json:"rules,omitempty"`
+		Actions   map[string]string `json:"actions,omitempty"`
+		Allow     []string          `json:"allow,omitempty"`
+		Shape     bool              `json:"shape,omitempty"`
+		Model     *modelPart        `json:"model,omitempty"`
+		RulePacks []string          `json:"rulePacks,omitempty"`
 		// Images: "" sent as written, as a magpie from before images
 		// were masked sends them, so a magpie that covers their text
 		// never takes such a one's masking for its own
@@ -56,6 +57,13 @@ func Fingerprint(st settings.Settings) string {
 		// on disk masks nothing yet, so it isn't part of it
 		if m := chosen(st); m.Installed() {
 			f.Model = &modelPart{ID: m.ID(), Score: pii.Threshold(st.RedactModelScore, m), Generation: m.Generation()}
+		}
+	}
+	if st.RedactPersonal {
+		for _, p := range pii.RulePacks() {
+			if p.Covers(st.RedactKinds) {
+				f.RulePacks = append(f.RulePacks, p.ID+":"+p.Generation())
+			}
 		}
 	}
 	b, err := json.Marshal(f)

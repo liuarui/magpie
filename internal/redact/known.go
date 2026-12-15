@@ -130,6 +130,11 @@ var kindCats = func() map[string][]string {
 // of the categories it is found under is on, any other when o masks
 // secrets.
 func (o Options) coversKind(kind string) bool {
+	for _, pk := range o.PluginKinds {
+		if pk.Kind == kind {
+			return o.covers(pk.Cat)
+		}
+	}
 	cats, ok := kindCats[kind]
 	if !ok {
 		return o.Secrets

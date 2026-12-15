@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,6 +76,7 @@ func optionsCtx(ctx context.Context) redact.Options {
 		o.Secrets, o.Personal = true, true
 		st.Redact, st.RedactPersonal = true, true
 	}
+	var gens []string
 	if (st.Redact || st.RedactPersonal) && ModelWanted(st) {
 		// until the model is on disk the rules mask alone, and nothing is
 		// held back for a download (it is started here); a plugin's model
@@ -84,12 +86,30 @@ func optionsCtx(ctx context.Context) redact.Options {
 		if m.Installed() {
 			o.MinScore = pii.Threshold(st.RedactModelScore, m)
 			o.Model = model(ctx, m, o.MinScore, st.RedactModel)
-			o.ModelGeneration = m.Generation()
+			gens = append(gens, m.Generation())
 			o.NamesByModel = m.ID() == pii.AstrLinkGuard
 		} else if m.ManagesWeights() {
 			fetch(m, st.RedactModel)
 		}
 	}
+	if st.RedactPersonal {
+		for _, p := range pii.RulePacks() {
+			if !p.Covers(st.RedactKinds) {
+				continue
+			}
+			if o.PluginKinds == nil {
+				o.PluginKinds = map[string]redact.PluginKind{}
+				o.CatOn = map[string]bool{}
+			}
+			for _, c := range p.Categories {
+				o.PluginKinds[c.Label] = redact.PluginKind{Kind: c.Label, Cat: c.ID}
+				o.CatOn[c.ID] = c.On
+			}
+			o.ExtraModels = append(o.ExtraModels, model(ctx, p.Model(), p.Model().MinScore(), true))
+			gens = append(gens, p.Generation())
+		}
+	}
+	o.ModelGeneration = strings.Join(gens, "+")
 	return o
 }
 

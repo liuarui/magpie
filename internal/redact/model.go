@@ -63,7 +63,13 @@ func modelSpans(s string, o Options) []span {
 		if f.Start < 0 || f.End > len(s) || f.Start >= f.End {
 			continue
 		}
-		kind := modelKinds[f.Label]
+		kind, cat := modelKinds[f.Label], ""
+		plugin := false
+		if pk, ok := o.PluginKinds[f.Label]; ok {
+			kind, cat, plugin = pk.Kind, pk.Cat, true
+		} else {
+			cat = modelCat(kind)
+		}
 		if f.Label == "private_url" && o.Secrets {
 			// a link it found goes as written, but for a key in it
 			// (linkKeys): AstrLink Guard calls every link private_url,
@@ -72,7 +78,7 @@ func modelSpans(s string, o Options) []span {
 			out = append(out, linkKeys(s, f.Start, f.End, f.Score)...)
 			continue
 		}
-		if kind == "" || !o.covers(modelCat(kind)) {
+		if kind == "" || !o.covers(cat) {
 			continue
 		}
 		a, b := f.Start, f.End
@@ -92,6 +98,12 @@ func modelSpans(s string, o Options) []span {
 		}
 		for b > a && edge(s[b-1]) {
 			b--
+		}
+		if plugin {
+			if a < b && utf8.ValidString(s[a:b]) {
+				out = append(out, span{a, b, kind, ByModel, f.Score, false})
+			}
+			continue
 		}
 		if kind == "PERSON" {
 			a, b = zhTrim(s, a, b)
@@ -260,7 +272,7 @@ var keyHeads = map[string]bool{"sk": true, "rk": true, "pk": true, "whsec": true
 // withModel is o with what o.Model finds in texts, the texts that may be
 // masked: each once, the short ones left out.
 func withModel(o Options, texts []string) Options {
-	if o.Model == nil || !o.Secrets && !o.Personal {
+	if o.Model == nil && len(o.ExtraModels) == 0 || !o.Secrets && !o.Personal {
 		return o
 	}
 	var ask []string
@@ -274,11 +286,18 @@ func withModel(o Options, texts []string) Options {
 	if len(ask) == 0 {
 		return o
 	}
-	got := o.Model(ask)
 	o.found = make(map[string][]Found, len(ask))
-	for i, t := range ask {
-		if i < len(got) && len(got[i]) > 0 {
-			o.found[t] = got[i]
+	models := make([]Model, 0, 1+len(o.ExtraModels))
+	if o.Model != nil {
+		models = append(models, o.Model)
+	}
+	models = append(models, o.ExtraModels...)
+	for _, m := range models {
+		got := m(ask)
+		for i, t := range ask {
+			if i < len(got) && len(got[i]) > 0 {
+				o.found[t] = append(o.found[t], got[i]...)
+			}
 		}
 	}
 	return o

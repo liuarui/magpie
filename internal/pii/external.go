@@ -28,6 +28,9 @@ type externalLaunch struct {
 	WeightsStamp    string
 	WeightsRevision string
 	PackageRevision string
+	// Weightless says the launcher reads no model files: nothing is
+	// appended to its args, and its files never make it unavailable.
+	Weightless bool `json:"weightless,omitempty"`
 }
 
 func newExternalModel(id, identity string, launch externalLaunch) *externalModel {
@@ -78,7 +81,7 @@ func (m *externalModel) MinScore() float64 {
 }
 
 func (m *externalModel) Installed() bool {
-	if !m.Supported() || m.retired.Load() || m.launch.WeightsStamp == "" {
+	if !m.Supported() || m.retired.Load() || !m.launch.Weightless && m.launch.WeightsStamp == "" {
 		return false
 	}
 	_, err := m.launch.executable()
@@ -104,6 +107,9 @@ func (m *externalModel) unavailable() error {
 	m.mu.Unlock()
 	if name == "" {
 		return errors.New("the plugin's local masking model is unavailable: turn its plugin on in Plugins, or pick another model in Settings → Privacy")
+	}
+	if m.launch.Weightless {
+		return fmt.Errorf("the local masking model %s is unavailable: its launcher is not installed", name)
 	}
 	return fmt.Errorf("the local masking model %s is unavailable: check the path in its plugin's options (%s), and that its launcher is installed", name, m.launch.Weights)
 }
@@ -155,7 +161,10 @@ func (l externalLaunch) start(stop <-chan struct{}) (*helper, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := append(slices.Clone(l.Args), l.Weights)
+	args := slices.Clone(l.Args)
+	if !l.Weightless {
+		args = append(args, l.Weights)
+	}
 	cmd := proc.Command(exe, args...)
 	cmd.Dir = l.Dir
 	return startHelper(cmd, loadTimeout, "", stop)
