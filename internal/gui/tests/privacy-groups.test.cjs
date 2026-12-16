@@ -19,11 +19,21 @@ const groups = [{
     { id: "plugin:pack:uscc", name: "USCC", summary: "Company codes", on: false },
     { id: "plugin:pack:plate", name: "Plate", on: true },
   ],
+}, {
+  id: "plugin:other",
+  name: "Other",
+  summary: "Other rules",
+  categories: [{ id: "plugin:other:code", name: "Code", on: false }],
+}, {
+  id: "plugin:broken",
+  name: "Broken",
+  error: "Missing launcher",
+  categories: null,
 }];
 
 function serve(lang, personal, saved) {
   const kinds = { ssn: false, ip: true, "plugin:pack:plate": true };
-  const settings = () => ({ lang, theme: "light", redact: true, redactPersonal: personal, redactKinds: kinds, privacyGroups: personal ? groups : [] });
+  const settings = () => ({ lang, theme: "light", redact: true, redactPersonal: personal, redactKinds: kinds, privacyGroups: groups });
   const state = { agents: [], profiles: [], settings: settings() };
   return async (r) => {
     const url = new URL(r.request().url());
@@ -79,19 +89,33 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(await uscc.locator(".segs .opt.on").getAttribute("data-seg"), "off");
 
     // a kind alone: that kind is saved, the rest as they were
-    await uscc.locator(".segs .opt", { hasText: "On" }).click();
+    const firstSave = page.waitForResponse((response) => response.url().endsWith("/api/settings") && response.request().method() === "POST");
+    await uscc.locator('.segs .opt[data-seg="on"]').click();
+    await firstSave;
     await page.waitForFunction(() => document.querySelector('#redactList .row.redact-kind[data-redact="plugin:pack:uscc"] .segs .opt.on')?.dataset.seg === "on");
-    await new Promise((r) => setTimeout(r, 300));
     assert.equal(saved.length, 1, "one save");
     assert.deepEqual(saved[0].redactKinds, { ssn: false, ip: true, "plugin:pack:plate": true, "plugin:pack:uscc": true });
     assert.equal(saved[0].redactPersonal, true);
 
     // the group's switch sets every kind under it
-    await group.locator(".segs .opt", { hasText: "Off" }).click();
+    const secondSave = page.waitForResponse((response) => response.url().endsWith("/api/settings") && response.request().method() === "POST");
+    await group.locator('.segs .opt[data-seg="off"]').click();
+    await secondSave;
     await page.waitForFunction(() => document.querySelector('#redactList .row.redact-kind[data-redact="plugin:pack"] .segs .opt.on')?.dataset.seg === "off");
-    await new Promise((r) => setTimeout(r, 300));
     assert.equal(saved.length, 2, "one more save");
     assert.deepEqual(saved[1].redactKinds, { ssn: false, ip: true, "plugin:pack:plate": false, "plugin:pack:uscc": false });
+    assert.deepEqual(errors, []);
+  });
+
+  test(`${engine}: summaries and read-only errors on a narrow page`, async (t) => {
+    const { browser, page, errors, saved } = await open(engine, true, 420);
+    t.after(() => browser.close());
+    const other = page.locator('#redactList [data-redact="plugin:other"]');
+    assert.equal(await other.locator(".sub").textContent(), "Other rules");
+    const broken = page.locator('#redactList [data-redact="plugin:broken"]');
+    assert.equal(await broken.locator(".sub.err").textContent(), "Missing launcher");
+    assert.equal(await broken.locator(".segs, button").count(), 0);
+    assert.deepEqual(saved, []);
     assert.deepEqual(errors, []);
   });
 

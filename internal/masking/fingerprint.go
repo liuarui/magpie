@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	"github.com/yetone/magpie/internal/pii"
 	"github.com/yetone/magpie/internal/settings"
@@ -60,11 +61,14 @@ func Fingerprint(st settings.Settings) string {
 		}
 	}
 	if st.RedactPersonal {
+		var parts []string
 		for _, p := range pii.RulePacks() {
 			if p.Covers(st.RedactKinds) {
-				f.RulePacks = append(f.RulePacks, p.ID+":"+p.Generation())
+				parts = append(parts, p.ID+":"+p.Generation())
 			}
 		}
+		slices.Sort(parts)
+		f.RulePacks = parts
 	}
 	b, err := json.Marshal(f)
 	if err != nil {

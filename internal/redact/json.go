@@ -1643,6 +1643,7 @@ func MaskJSON(body []byte, o Options) ([]byte, int) {
 	// requests the model masked nothing there the rules didn't.
 	defsO := o
 	defsO.Model = nil
+	defsO.ExtraModels = nil
 	// the strings the model's walk read, for the walk that masks them
 	var read []string
 	if o.Model != nil || len(o.ExtraModels) > 0 {

@@ -98,7 +98,7 @@ func modelSpans(s string, o Options) []span {
 			a, b = zhTrim(s, a, b)
 		}
 		if a < b && utf8.ValidString(s[a:b]) && modelTakes(kind, s[a:b]) && modelFits(s, a, b, kind, o.args) && !(kind == "PERSON" && zhWordNotName(s, a, b)) {
-			out = append(out, span{a, b, kind, ByModel, f.Score, false})
+			out = append(out, span{a, b, kind, ByModel, f.Score, false, knownByUnknown, ""})
 		} else if kind == "SECRET" && a < b {
 			// a link it took for a secret: its pieces written as keys
 			out = append(out, linkKeys(s, a, b, f.Score)...)
@@ -147,7 +147,7 @@ func pluginSpans(s string, o Options) []span {
 				b--
 			}
 			if a < b && utf8.ValidString(s[a:b]) {
-				out = append(out, span{a, b, pk.Kind, ByModel, f.Score, false})
+				out = append(out, span{a, b, pk.Kind, ByPlugin, f.Score, false, knownByUnknown, pk.Cat})
 			}
 		}
 	}
@@ -299,9 +299,10 @@ var keyHeads = map[string]bool{"sk": true, "rk": true, "pk": true, "whsec": true
 // withModel is o with what o.Model finds in texts, the texts that may be
 // masked: each once, the short ones left out.
 func withModel(o Options, texts []string) Options {
-	if o.Model == nil && len(o.ExtraModels) == 0 || !o.Secrets && !o.Personal {
+	if o.Model == nil && len(o.ExtraModels) == 0 || !o.Secrets && !o.Personal || o.modelDone {
 		return o
 	}
+	o.modelDone = true
 	var ask []string
 	seen := map[string]bool{}
 	for _, t := range texts {

@@ -1107,7 +1107,7 @@ func settingsState() settingsJSON {
 	s.Log = tilde(applog.Current())
 	s.Builtins = builtinsState()
 	s.UseForHidden, s.UseForBack = useForHidden(s.Settings, s.Builtins)
-	s.PrivacyGroups = privacyGroupsState(s.Lang)
+	s.PrivacyGroups = privacyGroupsState(privacyLang(s.Lang))
 	s.PanelKeys = panelKeysState()
 	s.OnNetwork = gateway.OnNetwork()
 	s.InContainer = s.OnNetwork && gateway.InContainer()

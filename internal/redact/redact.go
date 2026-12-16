@@ -135,6 +135,10 @@ type Options struct {
 	// before on Route has the model's finds and the known values it had
 	// then (sentSpans)
 	sent bool
+	// modelDone says withModel already asked Model and ExtraModels for this
+	// request: MaskJSON's fallback masks the body as text without asking
+	// them again
+	modelDone bool
 	// at, where set, is told where in the text each value apply masks,
 	// warns of or blocks is, with its hit (Places)
 	at func(start, end int, h Hit)
@@ -966,6 +970,17 @@ func makeRoom() {
 		delete(shapes, p)
 		delete(used, p)
 	}
+	if len(sources) > 0 {
+		live := make(map[string]struct{}, len(values))
+		for _, v := range values {
+			live[v] = struct{}{}
+		}
+		for v := range sources {
+			if _, ok := live[v]; !ok {
+				delete(sources, v)
+			}
+		}
+	}
 	reindexKnown()
 	reindexLooks()
 }
@@ -974,7 +989,7 @@ func makeRoom() {
 // its form (Shape).
 func (o Options) put() func(kind, v string) string {
 	if o.Shape {
-		return standIn(shaped)
+		return standIn(o.shaped)
 	}
 	return standIn(placeholder)
 }
@@ -989,17 +1004,32 @@ type span struct {
 	// bare: a whole bare value of JSON text (inStrings), whose
 	// placeholder goes in quoted
 	bare bool
+	// origin is the finder a known value was replayed from, so its
+	// source survives the sent cache without changing the reported By.
+	origin knower
+	// cat is the rule pack's category id for a plugin's span, so a known
+	// value keeps the switch of the pack that found it.
+	cat string
+}
+
+func (f span) yours() bool {
+	return f.by == ByYours || f.origin == knownByYours
+}
+
+func (f span) plugin() bool {
+	return f.by == ByPlugin || f.origin == knownByPlugin || f.cat != ""
 }
 
 // Which finder found a value (Hit.By): magpie's rules, the user's own
 // rules, the user's words, the local model (with the Chinese names it
 // brings, which run only with it), or a value masked before (known.go).
 const (
-	ByRule  = "rule"
-	ByYours = "yours"
-	ByWord  = "word"
-	ByModel = "model"
-	ByKnown = "known"
+	ByRule   = "rule"
+	ByYours  = "yours"
+	ByWord   = "word"
+	ByModel  = "model"
+	ByPlugin = "plugin"
+	ByKnown  = "known"
 )
 
 // What is done with a value of a kind (Options.Actions) other than
@@ -1032,12 +1062,17 @@ func Value(p string) (string, bool) {
 // character (the first few of a key's, which name its kind: sk-, ghp_)
 // and how many characters it has.
 func Hint(kind, v string) (head string, n int) {
+	_, personal := kindCats[kind]
+	return hintKind(kind, personal, v)
+}
+
+func hintKind(kind string, personal bool, v string) (head string, n int) {
 	n = utf8.RuneCountInString(v)
 	if n < 2 {
 		return "", n
 	}
 	k := 1
-	if _, personal := kindCats[kind]; !personal && kind != "TERM" && n >= 16 {
+	if !personal && kind != "TERM" && n >= 16 {
 		// a key's prefix, up to where its random part starts
 		k = 0
 		for _, c := range v {
@@ -1241,7 +1276,7 @@ func Preview(s string, o Options) string {
 	if o.Shape {
 		put = func(kind, v string) string {
 			name, k := splitName(v)
-			if f, ok := shapeOf(kind, k); ok {
+			if f, ok := o.shapeOf(kind, k); ok {
 				return name + f
 			}
 			return tag(kind, v)
@@ -1356,7 +1391,7 @@ func mask(raw string, o Options, put func(kind, v string) string, escaped bool) 
 				i = a + max(n, 1)
 				continue
 			}
-			found = append(found, span{a, b, "TERM", ByWord, 0, false})
+			found = append(found, span{a, b, "TERM", ByWord, 0, false, knownByUnknown, ""})
 			i = max(b, a+1)
 		}
 	}
@@ -1427,12 +1462,12 @@ func ruleSpans(s string, o Options) []span {
 					took := false
 					for g, kind := range r.groups {
 						if a, b := m[2*g+2], m[2*g+3]; a >= 0 && r.takes(s, a, b, r.groupOK[g]) {
-							found = append(found, span{a, b, kind, r.by(), 0, false})
+							found = append(found, span{a, b, kind, r.by(), 0, false, knownByUnknown, ""})
 							took = true
 						}
 					}
 					if took {
-						split = append(split, span{m[2], m[1], "", "", 0, false})
+						split = append(split, span{m[2], m[1], "", "", 0, false, knownByUnknown, ""})
 					}
 					continue
 				}
@@ -1455,7 +1490,7 @@ func ruleSpans(s string, o Options) []span {
 					ok = nil
 				}
 				if r.takes(s, a, b, ok) {
-					found = append(found, span{a, b, r.kind, r.by(), 0, false})
+					found = append(found, span{a, b, r.kind, r.by(), 0, false, knownByUnknown, ""})
 				}
 			}
 		}
@@ -1840,7 +1875,7 @@ func bareValue(s string, a, b int) bool {
 func noNumbers(s string, found []span) []span {
 	return slices.DeleteFunc(found, func(f span) bool {
 		_, personal := kindCats[f.kind]
-		return personal && f.by != ByWord && f.by != ByYours && (inDecimal(s, f.start, f.end) || jsonNumber(s, f.start, f.end))
+		return personal && f.by != ByWord && !f.yours() && !f.plugin() && (inDecimal(s, f.start, f.end) || jsonNumber(s, f.start, f.end))
 	})
 }
 
@@ -2091,12 +2126,12 @@ func apply(s string, found []span, put func(kind, v string) string, o Options) (
 		if f.start < kept && f.by != ByWord {
 			continue
 		}
-		if f.start < keptWild && f.by != ByWord && !keyInPattern(f) {
+		if f.start < keptWild && f.by != ByWord && !keyInPattern(f, o) {
 			continue
 		}
 		v := s[f.start:f.end]
 		kind := f.kind
-		if f.by == ByYours {
+		if f.yours() {
 			// a rule of the user's own lets its value go only written out
 			// in full, whatever the user named its kind
 			kind = ""
@@ -2110,7 +2145,7 @@ func apply(s string, found []span, put func(kind, v string) string, o Options) (
 			continue
 		}
 		h := Hit{Kind: f.kind, By: f.by, Action: act}
-		h.Head, h.Len = Hint(f.kind, v)
+		h.Head, h.Len = hintKind(f.kind, o.pluginPersonalKind(f.kind) || f.cat != "", v)
 		if act == Warn {
 			// a value warned of goes as written, and so moves no cursor:
 			// a mask or a block inside it still masks (#9232)
@@ -2194,7 +2229,7 @@ func (o Options) allows(kind, v string) bool {
 		if strings.EqualFold(a, v) {
 			return true
 		}
-		if wildcard(a) && wildKind(kind) && wildcardEqual(a, v) {
+		if wildcard(a) && o.wildKind(kind) && wildcardEqual(a, v) {
 			return true
 		}
 	}
@@ -2218,12 +2253,12 @@ func (o Options) allowsWhole(v string) bool {
 // a rule of the user's own; wildKind), as it would be with the pattern
 // taken out. "deploy*" for a deploy name the local model found let the
 // GitHub key in deploy.ghp_… go as written.
-func keyInPattern(f span) bool {
+func keyInPattern(f span, o Options) bool {
 	kind := f.kind
-	if f.by == ByYours {
+	if f.yours() {
 		kind = ""
 	}
-	return !wildKind(kind)
+	return !o.wildKind(kind)
 }
 
 // minLiteral is how many characters other than * a pattern on the Never
@@ -2241,6 +2276,10 @@ func wildcard(a string) bool {
 func wildKind(kind string) bool {
 	_, ok := kindCats[kind]
 	return ok || kind == "SECRET"
+}
+
+func (o Options) wildKind(kind string) bool {
+	return wildKind(kind) || o.pluginPersonalKind(kind)
 }
 
 // wildcardEqual matches pattern, in which * stands for any run of

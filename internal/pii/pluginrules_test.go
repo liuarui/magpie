@@ -15,21 +15,18 @@ import (
 // launcher runs without a weights path, giving the labels those
 // categories name.
 func TestRulePackCategories(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	pkg := map[string]any{
 		"name": "rules-test", "version": "1.0.0",
 		"magpie": map[string]any{"privacyRules": map[string]any{
-			"command": self, "name": "Rules",
+			"command": "rules", "name": "Rules",
 			"categories": []any{
 				map[string]any{"id": "uscc", "name": "USCC", "label": "USCC"},
 				map[string]any{"id": "plate", "name": "Plate", "label": "PLATE", "on": true},
 			},
 		}},
 	}
+	copySelf(t, dir, "rules")
 	b, _ := json.Marshal(pkg)
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), b, 0o644); err != nil {
 		t.Fatal(err)
@@ -42,15 +39,13 @@ func TestRulePackCategories(t *testing.T) {
 	t.Cleanup(func() {
 		os.Remove(plugin.ListPath())
 		for _, p := range RulePacks() {
-			p.model.Stop()
+			if p.model != nil {
+				p.model.Stop()
+			}
 		}
 	})
 
-	packs := RulePacks()
-	if len(packs) != 1 {
-		t.Fatalf("%d rule packs, want one", len(packs))
-	}
-	p := packs[0]
+	p := findRulePack(t, "plugin:rules-test")
 	if p.Name.Pick("en") != "Rules" || len(p.Categories) != 2 {
 		t.Fatalf("pack %q with %+v", p.Name.Pick("en"), p.Categories)
 	}
@@ -87,7 +82,7 @@ func TestRulePackLauncherFailureIsAnError(t *testing.T) {
 	pkg := map[string]any{
 		"name": "rules-fail", "version": "1.0.0",
 		"magpie": map[string]any{"privacyRules": map[string]any{
-			"command": script, "name": "Rules",
+			"command": "rules", "name": "Rules",
 			"categories": []any{map[string]any{"id": "uscc", "name": "USCC", "label": "USCC"}},
 		}},
 	}
@@ -99,15 +94,14 @@ func TestRulePackLauncherFailureIsAnError(t *testing.T) {
 	t.Cleanup(func() {
 		os.Remove(plugin.ListPath())
 		for _, p := range RulePacks() {
-			p.model.Stop()
+			if p.model != nil {
+				p.model.Stop()
+			}
 		}
 	})
 
-	packs := RulePacks()
-	if len(packs) != 1 {
-		t.Fatalf("%d rule packs, want one", len(packs))
-	}
-	if _, err := packs[0].Model().Find(context.Background(), []string{"hi Alice"}); err == nil {
+	p := findRulePack(t, "plugin:rules-fail")
+	if _, err := p.Model().Find(context.Background(), []string{"hi Alice"}); err == nil {
 		t.Fatal("a launcher that exits without a word is not an error")
 	}
 }
@@ -115,18 +109,15 @@ func TestRulePackLauncherFailureIsAnError(t *testing.T) {
 // Turning a rule pack's plugin off stops its launcher now, not at the
 // next request, as a local model's plugin off does.
 func TestRulePackStopsWhenItsPluginIsOff(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	pkg := map[string]any{
 		"name": "rules-stop", "version": "1.0.0",
 		"magpie": map[string]any{"privacyRules": map[string]any{
-			"command": self, "name": "Rules",
+			"command": "rules", "name": "Rules",
 			"categories": []any{map[string]any{"id": "uscc", "name": "USCC", "label": "USCC"}},
 		}},
 	}
+	copySelf(t, dir, "rules")
 	b, _ := json.Marshal(pkg)
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), b, 0o644); err != nil {
 		t.Fatal(err)
@@ -139,11 +130,13 @@ func TestRulePackStopsWhenItsPluginIsOff(t *testing.T) {
 	t.Cleanup(func() {
 		os.Remove(plugin.ListPath())
 		for _, p := range RulePacks() {
-			p.model.Stop()
+			if p.model != nil {
+				p.model.Stop()
+			}
 		}
 	})
 
-	p := RulePacks()[0]
+	p := findRulePack(t, "plugin:rules-stop")
 	if _, err := p.Model().Find(context.Background(), []string{"hi Alice"}); err != nil {
 		t.Fatal(err)
 	}
@@ -157,10 +150,44 @@ func TestRulePackStopsWhenItsPluginIsOff(t *testing.T) {
 	}
 	setPluginModels(t, dir, true)
 	got := RulePacks()
-	if len(got) != 1 || !got[0].Off || got[0].Covers(nil) {
+	var off *RulePack
+	for _, p := range got {
+		if p.ID == "plugin:rules-stop" {
+			off = p
+		}
+	}
+	if off == nil || !off.Off || off.Covers(nil) {
 		t.Fatalf("packs while the plugin is off: %+v", got)
 	}
 	if running() {
 		t.Fatal("the launcher still runs after its plugin was turned off")
+	}
+}
+
+func findRulePack(t *testing.T, id string) *RulePack {
+	t.Helper()
+	for _, p := range RulePacks() {
+		if p.ID == id {
+			return p
+		}
+	}
+	t.Fatalf("no rule pack %q in %+v", id, RulePacks())
+	return nil
+}
+
+// copySelf writes this test binary to dir/name and makes it executable:
+// the rule pack's launcher must be a file inside the plugin.
+func copySelf(t *testing.T, dir, name string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -20,12 +20,15 @@ func TestPrivacyGroupsFromRulePacks(t *testing.T) {
 	pkg := map[string]any{
 		"name": "rules-gui", "version": "1.0.0",
 		"magpie": map[string]any{"privacyRules": map[string]any{
-			"command": "/bin/true", "name": map[string]any{"en": "Rules", "zh": "规则"},
+			"command": "rules", "name": map[string]any{"en": "Rules", "zh": "规则"},
 			"categories": []any{
 				map[string]any{"id": "uscc", "name": map[string]any{"en": "USCC", "zh": "统一社会信用代码"}, "label": "USCC"},
 				map[string]any{"id": "plate", "name": "Plate", "label": "PLATE", "on": true},
 			},
 		}},
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	b, _ := json.Marshal(pkg)
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), b, 0o644); err != nil {
@@ -71,5 +74,21 @@ func TestPrivacyGroupsFromRulePacks(t *testing.T) {
 	}
 	if len(s.PrivacyGroups) != 1 || len(s.PrivacyGroups[0].Categories) != 2 {
 		t.Fatalf("the settings page gets %+v", s.PrivacyGroups)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"rules-gui","magpie":{"privacyRules":7}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plugin.ListPath(), append(l, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := privacyGroupsState("zh")
+	if len(broken) != 1 || broken[0].ID != g.ID || broken[0].Error == "" || len(broken[0].Categories) != 0 {
+		t.Fatalf("invalid rule pack should show its error without switches: %+v", broken)
+	}
+	preview := httptest.NewRecorder()
+	h.ServeHTTP(preview, httptest.NewRequest("POST", "/api/masking/preview", strings.NewReader(`{"text":"sample-private-value"}`)))
+	var failure struct{ Error string }
+	if err := json.Unmarshal(preview.Body.Bytes(), &failure); err != nil || preview.Code != 400 || failure.Error == "" || strings.Contains(preview.Body.String(), "sample-private-value") {
+		t.Fatalf("preview returned %d %s, want a masking error without the input", preview.Code, preview.Body)
 	}
 }

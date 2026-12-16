@@ -6,6 +6,8 @@ import "github.com/yetone/magpie/internal/pii"
 type privacyGroupJSON struct {
 	ID         string                `json:"id"`
 	Name       string                `json:"name"`
+	Summary    string                `json:"summary,omitempty"`
+	Error      string                `json:"error,omitempty"`
 	Categories []privacyCategoryJSON `json:"categories"`
 }
 
@@ -29,7 +31,13 @@ func privacyGroupsState(lang string) []privacyGroupJSON {
 		if p.Off {
 			continue
 		}
-		g := privacyGroupJSON{ID: p.ID, Name: p.Name.Pick(lang), Categories: make([]privacyCategoryJSON, 0, len(p.Categories))}
+		g := privacyGroupJSON{ID: p.ID, Name: p.Name.Pick(lang), Summary: p.Summary.Pick(lang)}
+		if err := p.Err(); err != nil {
+			g.Error = err.Error()
+			out = append(out, g)
+			continue
+		}
+		g.Categories = make([]privacyCategoryJSON, 0, len(p.Categories))
 		for _, c := range p.Categories {
 			g.Categories = append(g.Categories, privacyCategoryJSON{ID: c.ID, Name: c.Name.Pick(lang), Summary: c.Summary.Pick(lang), On: c.On})
 		}
@@ -37,3 +45,8 @@ func privacyGroupsState(lang string) []privacyGroupJSON {
 	}
 	return out
 }
+
+// privacyLang is the language privacy group names are picked in: the
+// setting, or the system's when it follows the system ("system"). A var for
+// tests.
+var privacyLang = func(pref string) string { return trayLang(pref, systemLang) }

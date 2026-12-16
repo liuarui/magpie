@@ -1,8 +1,11 @@
 package plugin
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,6 +40,7 @@ type PrivacyRulePack struct {
 	Command    string                `json:"command"`
 	Args       []string              `json:"args"`
 	Name       Localized             `json:"name"`
+	Summary    Localized             `json:"summary"`
 	Categories []PrivacyRuleCategory `json:"categories"`
 	Version    string                `json:"-"`
 }
@@ -80,6 +84,7 @@ func (l Localized) Pick(lang string) string {
 
 // privacyManifest is the package.json fields privacy plugins declare.
 type privacyManifest struct {
+	Name    string          `json:"name"`
 	Main    string          `json:"main"`
 	Exports json.RawMessage `json:"exports"`
 	Version string          `json:"version"`
@@ -87,45 +92,187 @@ type privacyManifest struct {
 		Privacy *PrivacyLauncher `json:"privacyModels"`
 		Rules   *PrivacyRulePack `json:"privacyRules"`
 	} `json:"magpie"`
+	// declaredModels and declaredRules record the fields' presence even
+	// when their values fail to unmarshal, so an invalid privacy package is
+	// still kept out of the host's module loader.
+	declaredModels bool
+	declaredRules  bool
+	parseErr       error
+}
+
+// PrivacyInfo is what a plugin's package.json declares for masking.
+type PrivacyInfo struct {
+	Package        string
+	Version        string
+	Models         *PrivacyLauncher
+	Rules          *PrivacyRulePack
+	DeclaredModels bool
+	DeclaredRules  bool
+	// Only is whether the plugin has no host module of its own (main,
+	// exports).
+	Only bool
+}
+
+// ReadPrivacyInfo reads target's package.json once for both privacyModels
+// and privacyRules.
+func ReadPrivacyInfo(target string) (PrivacyInfo, error) {
+	pkg, err := readPrivacyManifest(target, "privacy")
+	return privacyInfoOf(pkg, err)
+}
+
+// ReadPrivacyInfoFresh reads the manifest without filememo's size/time
+// shortcut, for the rule-pack loader's before/after consistency check: a
+// manifest rewritten with the same size and restored modification time
+// must not be taken for the version the check began with.
+func ReadPrivacyInfoFresh(target string) (PrivacyInfo, error) {
+	data, err := OnPathFresh(target, func() ([]byte, error) {
+		return os.ReadFile(filepath.Join(target, "package.json"))
+	})
+	if err != nil {
+		return privacyInfoOf(privacyManifest{}, err)
+	}
+	pkg, err := parsePrivacyManifest(data)
+	return privacyInfoOf(pkg, err)
+}
+
+func privacyInfoOf(pkg privacyManifest, err error) (PrivacyInfo, error) {
+	info := PrivacyInfo{
+		Package:        pkg.Name,
+		Version:        pkg.Version,
+		Models:         pkg.Magpie.Privacy,
+		Rules:          pkg.Magpie.Rules,
+		DeclaredModels: pkg.declaredModels || pkg.Magpie.Privacy != nil,
+		DeclaredRules:  pkg.declaredRules || pkg.Magpie.Rules != nil,
+		Only:           privacyOnly(pkg.Main, pkg.Exports),
+	}
+	if err == nil {
+		err = pkg.parseErr
+	}
+	return info, err
 }
 
 func readPrivacyManifest(target, key string) (privacyManifest, error) {
 	return onPath(target, key, func() (privacyManifest, error) {
-		return filememo.Read(key, filepath.Join(target, "package.json"), func(data []byte) (privacyManifest, error) {
-			var m privacyManifest
-			err := json.Unmarshal(data, &m)
-			return m, err
-		})
+		return filememo.Read(key, filepath.Join(target, "package.json"), parsePrivacyManifest)
 	})
+}
+
+// parsePrivacyManifest reads the fields independently so a malformed
+// privacyRules value still leaves the package's host entry and declaration
+// presence known. The first field error is returned.
+func parsePrivacyManifest(data []byte) (privacyManifest, error) {
+	var m privacyManifest
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil || top == nil {
+		if err == nil {
+			err = errors.New("package.json is not a JSON object")
+		}
+		m.parseErr = err
+		return m, nil
+	}
+	var first error
+	keep := func(err error) {
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	for _, field := range []struct {
+		key string
+		dst *string
+	}{
+		{"name", &m.Name},
+		{"main", &m.Main},
+		{"version", &m.Version},
+	} {
+		if raw, ok := top[field.key]; ok {
+			keep(json.Unmarshal(raw, field.dst))
+		}
+	}
+	if raw, ok := top["exports"]; ok {
+		m.Exports = bytes.Clone(raw)
+	}
+	if raw, ok := top["magpie"]; ok && !jsonNull(raw) {
+		var magpie map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &magpie); err != nil {
+			keep(err)
+		} else {
+			if raw, ok := magpie["privacyModels"]; ok && !jsonNull(raw) {
+				m.declaredModels = true
+				var launcher PrivacyLauncher
+				if err := json.Unmarshal(raw, &launcher); err != nil {
+					keep(err)
+				} else {
+					m.Magpie.Privacy = &launcher
+				}
+			}
+			if raw, ok := magpie["privacyRules"]; ok && !jsonNull(raw) {
+				m.declaredRules = true
+				var rules PrivacyRulePack
+				if err := json.Unmarshal(raw, &rules); err != nil {
+					keep(err)
+				} else {
+					m.Magpie.Rules = &rules
+				}
+			}
+		}
+	}
+	m.parseErr = first
+	return m, nil
+}
+
+func jsonNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
 // PrivacyModels reads a plugin's launcher and whether it has no host entry.
 // A plugin that declares privacyRules is a rule pack, not a model: its
 // launcher is started for its categories, not shown in the model menu.
 func PrivacyModels(target string) (*PrivacyLauncher, bool) {
-	pkg, err := readPrivacyManifest(target, "privacy-models")
-	if err != nil || pkg.Magpie.Privacy == nil || pkg.Magpie.Rules != nil || strings.TrimSpace(pkg.Magpie.Privacy.Command) == "" {
+	info, err := ReadPrivacyInfo(target)
+	if err != nil || info.Models == nil || info.Rules != nil || strings.TrimSpace(info.Models.Command) == "" {
 		return nil, false
 	}
-	launcher := *pkg.Magpie.Privacy
+	launcher := *info.Models
 	launcher.Command = strings.TrimSpace(launcher.Command)
-	launcher.Version = pkg.Version
-	return &launcher, privacyOnly(pkg.Main, pkg.Exports)
+	launcher.Version = info.Version
+	return &launcher, info.Only
 }
 
 // PrivacyRules reads the rule pack a plugin declares and whether it has no
 // host entry.
 func PrivacyRules(target string) (*PrivacyRulePack, bool) {
-	pkg, err := readPrivacyManifest(target, "privacy-rules")
-	if err != nil || pkg.Magpie.Rules == nil || strings.TrimSpace(pkg.Magpie.Rules.Command) == "" || len(pkg.Magpie.Rules.Categories) == 0 {
+	info, err := ReadPrivacyInfo(target)
+	if err != nil || !privacyRulesPresent(info.Rules) {
 		return nil, false
 	}
-	rules := *pkg.Magpie.Rules
+	rules := *info.Rules
 	rules.Command = strings.TrimSpace(rules.Command)
-	rules.Version = pkg.Version
-	return &rules, privacyOnly(pkg.Main, pkg.Exports)
+	rules.Version = info.Version
+	return &rules, info.Only
 }
 
 func privacyOnly(main string, exports json.RawMessage) bool {
-	return main == "" && (len(exports) == 0 || string(exports) == "null")
+	return !hasHostEntry(main, exports)
+}
+
+func hasHostEntry(main string, exports json.RawMessage) bool {
+	exports = bytes.TrimSpace(exports)
+	return strings.TrimSpace(main) != "" || len(exports) > 0 && string(exports) != "null"
+}
+
+// PrivacyDeclared says whether target declares magpie.privacyModels or
+// magpie.privacyRules at all, and whether it has no host module of its own.
+// A declared but invalid rule pack stays in magpie and is reported by the
+// rule-pack loader, instead of being handed to the host.
+func PrivacyDeclared(target string) (declared, only bool) {
+	info, _ := ReadPrivacyInfo(target)
+	return info.DeclaredModels || info.DeclaredRules || info.Models != nil || info.Rules != nil, info.Only
+}
+
+func privacyModelsPresent(models *PrivacyLauncher, rules *PrivacyRulePack) bool {
+	return models != nil && strings.TrimSpace(models.Command) != "" && rules == nil
+}
+
+func privacyRulesPresent(rules *PrivacyRulePack) bool {
+	return rules != nil && strings.TrimSpace(rules.Command) != "" && len(rules.Categories) > 0
 }

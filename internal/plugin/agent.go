@@ -37,7 +37,7 @@ func Agent(target string) (file string, only bool) {
 		return "", false
 	}
 	file = filepath.Join(target, filepath.FromSlash(strings.TrimSpace(pkg.Magpie.Agent)))
-	return file, pkg.Main == "" && len(pkg.Exports) == 0
+	return file, !hasHostEntry(pkg.Main, pkg.Exports)
 }
 
 // PackageAbout reads optional website (homepage or repository) and summary
@@ -88,10 +88,9 @@ func InMagpieOnly(target string) bool {
 	mw, mwOnly := Middleware(target)
 	ag, agOnly := Agent(target)
 	pg, pgOnly := Window(target)
-	privacy, privacyOnly := PrivacyModels(target)
-	rules, rulesOnly := PrivacyRules(target)
-	if mw == "" && ag == "" && pg == nil && privacy == nil && rules == nil {
+	declared, declaredOnly := PrivacyDeclared(target)
+	if mw == "" && ag == "" && pg == nil && !declared {
 		return false
 	}
-	return (mw == "" || mwOnly) && (ag == "" || agOnly) && (pg == nil || pgOnly) && (privacy == nil || privacyOnly) && (rules == nil || rulesOnly)
+	return (mw == "" || mwOnly) && (ag == "" || agOnly) && (pg == nil || pgOnly) && (!declared || declaredOnly)
 }

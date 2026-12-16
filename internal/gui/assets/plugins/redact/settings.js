@@ -740,11 +740,17 @@ function ocrRow(s) {
       const at = $("#redactWordsAnyCaseRow");
       const put = (r) => { if (at) at.before(r); else $("#redactList").append(r); };
       for (const g of s.privacyGroups || []) {
-        const on = g.categories.some((c) => kinds[c.id] ?? c.on);
         const head = el("div", "row pref redact-kind");
         head.dataset.redact = g.id;
         const who = el("div", "who");
-        who.append(el("div", "name", g.name), el("div", "sub", g.categories.map((c) => c.name).join(" · ")));
+        if (g.error) {
+          who.append(el("div", "name", g.name), el("div", "sub err", g.error));
+          head.append(who);
+          put(head);
+          continue;
+        }
+        const on = g.categories.some((c) => kinds[c.id] ?? c.on);
+        who.append(el("div", "name", g.name), el("div", "sub", g.summary || g.categories.map((c) => c.name).join(" · ")));
         const val = el("div", "val");
         val.append(segsOO(on, (v) => {
           const next = { ...kinds };
